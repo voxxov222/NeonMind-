@@ -2,6 +2,8 @@ import React, { useState, useCallback, useRef, useEffect } from 'react';
 import { GraphData, GraphNode, GraphLink, VisualMode } from './types';
 import { ForceGraph } from './components/ForceGraph';
 import SecretTerminal from './components/SecretTerminal';
+import CircularMenu from './components/CircularMenu';
+import WaveformMonitor from './components/WaveformMonitor';
 import { searchTopic, expandNodeDeep } from './services/geminiService';
 
 // --- ICONS ---
@@ -193,7 +195,7 @@ const RightHolographicHUD = ({
                 <div>
                     <h3 className="text-[10px] text-neon-blue/60 tracking-widest mb-2 font-display">VISUAL_MODE_SELECTOR</h3>
                     <div className="flex flex-col gap-2">
-                        {[VisualMode.NETWORK_2D, VisualMode.ORBITAL_3D, VisualMode.HOLOGRAPHIC_4D].map(m => (
+                        {[VisualMode.NETWORK_2D, VisualMode.ORBITAL_3D, VisualMode.HOLOGRAPHIC_4D, VisualMode.DATA_SCAPE].map(m => (
                             <button 
                                 key={m} 
                                 onClick={() => setVisualMode(m)} 
@@ -275,6 +277,10 @@ export const App = () => {
   // Menu State
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  // Circular Menu State
+  const [isCircularMenuOpen, setIsCircularMenuOpen] = useState(false);
+  const [isLinkingMode, setIsLinkingMode] = useState(false);
 
   // Holographic Input State (for adding nodes)
   const [showAddNodeModal, setShowAddNodeModal] = useState(false);
@@ -486,6 +492,25 @@ export const App = () => {
     setGraphData({ nodes: newNodes, links: newLinks });
     if (selectedNode?.id === node.id) setSelectedNode(null);
   };
+  
+  // -- CREATE LINK LOGIC --
+  const handleLinkConnect = (source: GraphNode, target: GraphNode) => {
+      // Check if link exists
+      const exists = graphData.links.some(l => {
+          const s = typeof l.source === 'object' ? l.source.id : l.source;
+          const t = typeof l.target === 'object' ? l.target.id : l.target;
+          return (s === source.id && t === target.id) || (s === target.id && t === source.id);
+      });
+      if(exists) return;
+
+      const newLink: GraphLink = { source: source.id, target: target.id };
+      setGraphData(prev => ({
+          ...prev,
+          links: [...prev.links, newLink]
+      }));
+      setStatus('LINK_ESTABLISHED');
+      setTimeout(() => setStatus('ONLINE'), 2000);
+  };
 
   const handleSecretMerge = (newData: GraphData) => {
       const newNodes = [...graphData.nodes];
@@ -558,6 +583,33 @@ export const App = () => {
       setIsMenuOpen(false);
   }
 
+  // --- MENU FUNCTIONS ---
+  const cycleVisualMode = () => {
+      if(visualMode === VisualMode.NETWORK_2D) setVisualMode(VisualMode.ORBITAL_3D);
+      else if(visualMode === VisualMode.ORBITAL_3D) setVisualMode(VisualMode.HOLOGRAPHIC_4D);
+      else if(visualMode === VisualMode.HOLOGRAPHIC_4D) setVisualMode(VisualMode.DATA_SCAPE);
+      else setVisualMode(VisualMode.NETWORK_2D);
+  };
+
+  const toggleLinkingMode = () => {
+      setIsLinkingMode(prev => !prev);
+      setStatus(prev => prev === 'LINKING_MODE' ? 'ONLINE' : 'LINKING_MODE');
+      setIsCircularMenuOpen(false); // Close menu after selection
+  };
+  
+  const handleMenuDisengage = () => {
+      setIsLinkingMode(false);
+      setSelectedNode(null);
+      setStatus('ONLINE');
+      setIsCircularMenuOpen(false);
+  };
+  
+  const handleMenuScan = () => {
+      if(selectedNode) handleExpandNode();
+      else setStatus('SELECT_NODE_FIRST');
+      setIsCircularMenuOpen(false);
+  };
+
   // --- MENU STYLES ---
   const statusStyle = status === 'ERROR' ? { dot: 'bg-red-500 shadow-red', text: 'text-red-500' } : status === 'ONLINE' ? { dot: 'bg-neon-green shadow-neon-green', text: 'text-neon-green' } : { dot: 'bg-neon-blue animate-pulse', text: 'text-neon-blue' };
 
@@ -568,6 +620,11 @@ export const App = () => {
       <AnimatedBackground />
       <Starfield />
       
+      {/* Left Holographic HUD (Waveform) */}
+      <div className="absolute top-24 left-4 w-64 h-40 z-30 hidden md:block animate-in slide-in-from-left-4 fade-in duration-500">
+           <WaveformMonitor />
+      </div>
+
       {/* Right Holographic HUD */}
       <RightHolographicHUD visualMode={visualMode} setVisualMode={setVisualMode} metrics={metrics} />
 
@@ -580,8 +637,21 @@ export const App = () => {
           onExpand={handleExpandNode}
           onDelete={handleDeleteNode}
           mode={visualMode}
+          isLinkingMode={isLinkingMode}
+          onLinkConnect={handleLinkConnect}
         />
       </div>
+      
+      {/* CIRCULAR CONTROL MENU */}
+      <CircularMenu 
+          isOpen={isCircularMenuOpen}
+          onToggle={() => setIsCircularMenuOpen(!isCircularMenuOpen)}
+          onActivate={toggleLinkingMode}
+          onScan={handleMenuScan}
+          onConfigure={cycleVisualMode}
+          onDisengage={handleMenuDisengage}
+          activeMode={isLinkingMode}
+      />
       
       <input type="file" ref={fileInputRef} onChange={onFileChange} className="hidden" accept=".json" />
 

@@ -1,3 +1,4 @@
+
 export interface GraphNode {
   id: string;
   name: string;
@@ -49,4 +50,5 @@ export enum VisualMode {
   NETWORK_2D = '2D Network',
   ORBITAL_3D = '3D Orbital',
   HOLOGRAPHIC_4D = '4D Holographic',
+  DATA_SCAPE = 'Cyber Topology', // New Mode
 }

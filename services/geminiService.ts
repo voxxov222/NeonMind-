@@ -3,15 +3,30 @@ import { SearchResult, DeepAnalysisResult, GraphData } from "../types";
 
 const getAI = () => new GoogleGenAI({ apiKey: process.env.API_KEY });
 
+const isQuotaError = (e: any) => {
+  const msg = e.toString().toLowerCase();
+  const errMsg = e.message?.toLowerCase() || "";
+  return msg.includes('429') || 
+         errMsg.includes('429') || 
+         e.status === 429 || 
+         e.code === 429 ||
+         errMsg.includes('quota') ||
+         errMsg.includes('resource_exhausted');
+};
+
 // Retry Helper
 async function retryWithDelay<T>(fn: () => Promise<T>, retries = 2, delay = 1000): Promise<T> {
   try {
     return await fn();
   } catch (error) {
     if (retries > 0) {
-      console.warn(`Operation failed, retrying in ${delay}ms... (${retries} attempts left)`, error);
-      await new Promise(resolve => setTimeout(resolve, delay));
-      return retryWithDelay(fn, retries - 1, delay * 2);
+      const isQuota = isQuotaError(error);
+      // If it's a quota error, wait longer (exponential backoff + extra buffer)
+      const nextDelay = isQuota ? delay * 3 : delay * 2;
+      
+      console.warn(`Operation failed${isQuota ? ' (QUOTA)' : ''}, retrying in ${nextDelay}ms... (${retries} attempts left)`, error);
+      await new Promise(resolve => setTimeout(resolve, nextDelay));
+      return retryWithDelay(fn, retries - 1, nextDelay);
     }
     throw error;
   }
@@ -82,6 +97,18 @@ export const searchTopic = async (topic: string): Promise<SearchResult> => {
     };
 
   } catch (error) {
+    if (isQuotaError(error)) {
+        console.warn("Quota exceeded caught in searchTopic. Returning fallback.");
+        return {
+            summary: "⚠️ SYSTEM ALERT: Neural Uplink Rate Limit Exceeded. The external knowledge matrix is currently saturated. Standby mode active.",
+            relatedTopics: [
+                { name: "BANDWIDTH_LIMIT", description: "API Rate limit reached (HTTP 429)." },
+                { name: "RETRY_LATER", description: "Please wait 60 seconds before re-engaging." },
+                { name: "SYSTEM_COOLDOWN", description: "Processing logic throttled to prevent overheating." }
+            ],
+            links: []
+        };
+    }
     console.error("Gemini Search Error:", error);
     throw error;
   }
@@ -116,6 +143,14 @@ export const expandNodeDeep = async (topic: string, parentContext: string): Prom
     Include concepts from related fields, historical context, or future implications if applicable.
   `;
 
+  const fallbackResult = {
+      analysis: "⚠️ **CONNECTION INTERRUPTED**\n\nDeep analysis protocols suspended due to network congestion (429 Quota Exceeded). Please wait for the neural link to stabilize.",
+      newConcepts: [
+          { name: "CONNECTION_PAUSED", description: "Rate limit hit." },
+          { name: "CACHED_PROTOCOL", description: "Using localized fallback logic." }
+      ]
+  };
+
   // 1. Try Premium Model
   try {
       const response = await ai.models.generateContent({
@@ -130,6 +165,7 @@ export const expandNodeDeep = async (topic: string, parentContext: string): Prom
       const text = response.text || "{}";
       return JSON.parse(text) as DeepAnalysisResult;
   } catch (error) {
+      if (isQuotaError(error)) return fallbackResult; // Fail fast for premium model quota
       console.warn("Pro Model failed, falling back to Flash:", error);
   }
 
@@ -147,8 +183,10 @@ export const expandNodeDeep = async (topic: string, parentContext: string): Prom
           const text = response.text || "{}";
           return JSON.parse(text) as DeepAnalysisResult;
       }, 1, 1000); // 1 retry for Flash
-  } catch (e) {
-      console.error("Deep Expansion completely failed", e);
+  } catch (error) {
+      if (isQuotaError(error)) return fallbackResult;
+
+      console.error("Deep Expansion completely failed", error);
       return {
           analysis: "System unable to establish deep neural link. Retrieval failed due to network instability.",
           newConcepts: []
@@ -191,6 +229,9 @@ export const askSystemArchitect = async (userQuery: string, currentContext: stri
     }
     return { text: fullText, dataPayload };
   } catch (error) {
+    if (isQuotaError(error)) {
+        return { text: "CRITICAL FAILURE // 429 QUOTA EXCEEDED // TERMINAL LOCKED.", dataPayload: undefined };
+    }
     return { text: "CRITICAL FAILURE // CONNECTION SEVERED.", dataPayload: undefined };
   }
 };
